@@ -15,44 +15,65 @@ NEXUS comes in two editions. An agent can use either or both:
 ```bash
 node scripts/nexus-doctor.mjs            # human-readable, read-only
 node scripts/nexus-doctor.mjs --json     # machine-readable
+# Or invoke NEXUS Desktop's built-in Environment Doctor directly:
+'/Applications/NEXUS.app/Contents/MacOS/nexus' --doctor
 ```
-It finds `NEXUS.app`, handshakes both connectors (`claude`, `codex`), checks whether Claude Code and Codex have a `nexus` MCP server, probes the API and agent token, and prints the exact fix for each gap. It never changes anything and never prints tokens.
+It locates `NEXUS.app`, handshakes all supported first-class connectors (`claude`, `codex`, `antigravity`, `gemini`), verifies MCP registrations, lifecycle hooks, skills integrity, sync health, and audit chain status, and prints exact fixes without mutating files or printing tokens.
 
 ## Step 2: Fix what the doctor reports
 
 ### Desktop connector (owner does this in the app)
 1. Put `NEXUS.app` in its **final location** first (usually `/Applications`). The registration command embeds the path.
-2. Open NEXUS → **AI Agents** → enable **Claude Code** and/or **Codex**. Optionally scope it to projects and allow **proposals** (needed for agents to suggest memories).
-3. In NEXUS, mark the records agents may see as **verified** and **shared with agents**. Agents see nothing else. This is the #1 reason for empty results.
+2. Open NEXUS → **AI Agents** → enable the connectors you use (`Claude Code`, `Codex`, `Antigravity`, `Gemini CLI`, `Generic MCP Client`, or read-only `ChatGPT`). Optionally scope to selected projects and enable **proposals** (for `remember`, `propose_memory`, `record_outcome`, `create_handover`, `update_task`, `report_blocker`).
+3. In NEXUS → **Memory → Quality & Health**, use **Share all verified records** (or per-record sharing) so agents can retrieve verified project knowledge. Agents see nothing that isn't verified and shared.
+4. Click **Auto-Configure MCP** and **Install Lifecycle Hooks** inside NEXUS → **AI Agents** (every config edit automatically writes a `.nexus-bak-<ts>` backup first), OR run the explicit commands below.
 
-### Register the MCP server in the agent client
-NEXUS never registers itself. Show the user the command and run it only when they ask you to.
+### Register the MCP server in each agent client
+Show the user the command and run it only when they ask you to.
 
-**Claude Code**
+**Claude Code** (`~/.claude.json` + optional hooks in `~/.claude/settings.json`)
 ```bash
-claude mcp add --scope local --transport stdio nexus -- '/Applications/NEXUS.app/Contents/MacOS/nexus' --mcp claude
+claude mcp add --scope user --transport stdio nexus -- '/Applications/NEXUS.app/Contents/MacOS/nexus' --mcp claude
 ```
-(Use `--scope user` to make it available in every project.)
 
-**Codex**
+**Codex** (`~/.codex/config.toml` + optional hooks in `~/.codex/hooks.json`)
 ```bash
 codex mcp add nexus -- '/Applications/NEXUS.app/Contents/MacOS/nexus' --mcp codex
 ```
 
-**Any other MCP client** (Antigravity, Gemini CLI, Cursor, Windsurf, Claude Desktop…). Add a stdio server to the client's MCP config, reusing one of NEXUS's two connector identities (`claude` or `codex`). Both are subject to the same sharing rules, and activity is logged under that identity.
+**Antigravity** (`~/.gemini/config/mcp_config.json` + optional hooks in `~/.gemini/config/hooks.json`)
 ```json
 {
   "mcpServers": {
     "nexus": {
       "command": "/Applications/NEXUS.app/Contents/MacOS/nexus",
-      "args": ["--mcp", "claude"]
+      "args": ["--mcp", "antigravity"]
     }
   }
 }
 ```
-Common config files: Antigravity `~/.gemini/config/mcp_config.json`, Gemini CLI `~/.gemini/settings.json`, Cursor `~/.cursor/mcp.json`, Claude Desktop `~/Library/Application Support/Claude/claude_desktop_config.json`. Restart the client afterwards.
 
-**No MCP support at all?** No registration is needed. `scripts/nexus-mcp.mjs` (bundled here and in nexus-memory) speaks to the same connector over stdio from any shell.
+**Gemini CLI** (`~/.gemini/settings.json` — MCP + optional `SessionStart`/`AfterAgent` hooks)
+```json
+{
+  "mcpServers": {
+    "nexus": {
+      "command": "/Applications/NEXUS.app/Contents/MacOS/nexus",
+      "args": ["--mcp", "gemini"]
+    }
+  }
+}
+```
+
+**Any other MCP client** (Cursor, Windsurf, Zed, Claude Desktop…). Use `--mcp mcp` (or a dedicated connector identity) over stdio. Restart the client afterwards.
+
+**Automatic Lifecycle Hooks** (optional, installed from NEXUS → AI Agents):
+- Claude Code: `SessionStart` / `Stop` → `nexus --hook claude session-start|stop`
+- Codex: `SessionStart` / `Stop` in `~/.codex/hooks.json` → `nexus --hook codex session-start|stop`
+- Antigravity: `SessionStart` / `AfterAgent` in `~/.gemini/config/hooks.json` → `nexus --hook antigravity session-start|stop`
+- Gemini CLI: `SessionStart` / `AfterAgent` in `~/.gemini/settings.json` → `nexus --hook gemini session-start|stop`
+
+**No MCP support at all?** No registration is needed. `scripts/nexus-mcp.mjs` (bundled here and in `nexus-memory`) speaks to the same connector over stdio from any shell (`--agent claude|codex|antigravity|gemini|mcp`).
 
 ### Server API (optional)
 1. Start it from the `nexus-os` repo: `pnpm run db:up && pnpm run db:migrate && pnpm run dev:api`.

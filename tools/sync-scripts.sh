@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-targets=(skills/nexus-memory skills/nexus-capture skills/nexus-setup)
+targets=(skills/nexus-memory skills/nexus-capture skills/nexus-setup skills/nexus-handover)
 check=${1:-}
 status=0
 for skill in "${targets[@]}"; do

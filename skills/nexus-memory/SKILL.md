@@ -27,10 +27,15 @@ Do this at the start of any non-trivial task in a known project. Budget: about 3
 
 **Desktop (A or B):**
 1. Find the project: `search_memory {query: "<project name>"}` → take the result whose `kind` is `project`. (B: `node scripts/nexus-mcp.mjs search "<project>"`)
-2. Load its context: `get_project_context {project_id}` → project overview plus decisions, milestones, solutions and records. (B: `… context <id>`)
-3. Targeted lookups for the task at hand:
+2. Load its living project briefing: `get_project_context {project_id}` → purpose, architecture, technologies, active priorities, conventions, decisions, known issues, proven solutions, failed approaches, tasks, open handovers, and relevant approved skills. (B: `… context <id>`)
+3. Check active handovers & instructions before modifying code:
+   - `get_handovers {project_id, status: "open"}` → see if another agent left unfinished work, modified files, commits, or blockers.
+   - `get_project_instructions {project_id}` and `get_user_goals {project_id}` → review coding conventions, constraints, and long-term priorities.
+   - `discover_skills {query, project_id}` / `get_skill {id}` → locate approved portable skills relevant to the task.
+4. Targeted lookups for the task at hand:
    - Bug or error → `find_solutions {query: "<error text or symptom>", project_id}` first.
-   - Design or architecture change → `list_recent_decisions {project_id}` and `search_memory` on the component name.
+   - Design or architecture change → `list_recent_decisions {project_id}`, `check_conflicts {title, body, project_id}`, and `search_memory`.
+   - Active task tracking → `list_tasks {project_id}` (and `update_task` with `expected_version` when claiming/checkpointing).
    - Something referenced by ID → `read_memory {id}`; its neighbours → `explore_relationships {id, depth: 1}`.
 
 **Server API (C):**
@@ -56,16 +61,19 @@ At the end of a substantial task, or when you learn something durable, write it 
 
 **Never record:** secrets, tokens, credentials, personal data the user didn't ask to store, raw logs or long code dumps, guesses presented as fact, or anything already stored. Search first, and if it exists propose an *update* instead.
 
-**Desktop (A or B): `remember` for your own durable facts, `propose_memory` for the owner's library.**
+**Desktop (A or B): controlled write tools (when proposals are enabled for your connector):**
 
-`remember` saves instantly and you can recall it next session (search results include a `snippet`, so one `search_memory` call is usually enough). Use it for preferences, conventions, root causes and lessons. If a fact you saved earlier changed, pass `updates: <its id>` so only the latest version is recalled.
+- `remember` — submits a self-contained fact (`preference`, `goal`, `architecture`, `decision`, `convention`, `lesson`, `bug_resolution`, `failed_approach`, etc.) for owner review (`pending_review`). Once approved, you can recall it in future sessions.
+- `propose_memory` — proposes a `create`, `update`, or `link` into the owner's Review Queue (automatically runs conflict detection against verified records).
+- `record_outcome` — records a completed task outcome (`succeeded` | `partial` | `failed`), modified files, commits, test results, and remaining work.
+- `create_handover` — creates a structured multi-agent handover (`to_agent`, `accomplished`, `modified_files`, `commits`, `test_results`, `remaining_work`, `blockers`, `next_steps`) so Claude Code, Codex, Gemini CLI, or Antigravity can continue seamlessly.
+- `update_task` — updates an authorized task's status (`open` | `in_progress` | `blocked` | `review` | `done`) and checkpoint with optimistic `expected_version` lease concurrency protection.
+- `report_blocker` — reports a `blocker` or `failed_approach` so future agents never repeat the same mistake.
 
 ```
 remember { content: "<self-contained fact, see template>", title: "…", memory_type: "lesson", project_id: "<id>", tags: "a,b", updates: "<your old memory id>" }
 ```
 B: `node scripts/nexus-mcp.mjs remember "<content>" --title "…" --type lesson --project <id>`
-
-`propose_memory` queues a proposal for the owner's Review Queue. Use it to change, link or add to the owner's verified records.
 
 ```
 propose_memory {
@@ -73,7 +81,7 @@ propose_memory {
   title: "Short, specific, searchable title",
   body: "<see template>",
   kind: "decision" | "solution" | "problem" | "milestone" | "task" | "note" | "idea" | "memory" | "document" | "technology",
-  memory_type: "decision" | "bug_resolution" | "lesson" | "blocker" | "architecture" | "achievement" | "roadmap" | "agent_finding" | "documentation",
+  memory_type: "decision" | "bug_resolution" | "lesson" | "blocker" | "architecture" | "convention" | "failed_approach" | "achievement" | "roadmap" | "agent_finding" | "documentation",
   project_id: "<project id>",
   target_record_id: "<id>",      // required for update/link
   rationale: "Why the owner should accept this",
@@ -82,7 +90,7 @@ propose_memory {
 ```
 B: `node scripts/nexus-mcp.mjs propose --title "…" --body "…" --kind solution --type bug_resolution --project <id> --rationale "…"`
 
-If it returns "writes are disabled" or "proposals are disabled", tell the user they can enable proposals for this connector in NEXUS → AI Agents. Don't retry another way.
+If a write tool returns "proposals are disabled", tell the user they can enable proposals for this connector in NEXUS → AI Agents. Never submit secrets, tokens, or private keys (NEXUS actively scans and rejects them).
 
 **Server API (C):**
 - Task outcome (always, for substantial tasks):

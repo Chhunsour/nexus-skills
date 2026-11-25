@@ -6,9 +6,19 @@
     node nexus-mcp.mjs search "<query>" [--project <id>] [--mode hybrid|fts|semantic]
     node nexus-mcp.mjs read <record-id>
     node nexus-mcp.mjs context <project-id>
+    node nexus-mcp.mjs goals [--project <id>]
+    node nexus-mcp.mjs instructions <project-id>
     node nexus-mcp.mjs related <record-id> [--depth 1|2]
     node nexus-mcp.mjs decisions [--project <id>] [--limit 1-30]
     node nexus-mcp.mjs solutions "<query>" [--project <id>]
+    node nexus-mcp.mjs conflicts --title "<title>" --body "<body>" [--project <id>]
+    node nexus-mcp.mjs skills [--query "<q>"] [--category "<c>"] [--project <id>]
+    node nexus-mcp.mjs skill <skill-id>
+    node nexus-mcp.mjs tasks [--project <id>]
+    node nexus-mcp.mjs handovers [--project <id>] [--status open|claimed|completed]
+    node nexus-mcp.mjs handover --title "<t>" --summary "<s>" [--project <id>] [--to <agent>] [--next "<steps>"]
+    node nexus-mcp.mjs outcome --title "<t>" --status succeeded|partial|failed --summary "<s>" [--project <id>]
+    node nexus-mcp.mjs blocker --title "<t>" --details "<d>" [--project <id>] [--kind blocker|failed_approach]
     node nexus-mcp.mjs remember "<content>" [--title "<title>"] [--type agent_finding] [--project <id>]
                                 [--tags "a,b"] [--updates <your-earlier-memory-id>]
     node nexus-mcp.mjs propose --title "<title>" --body "<body>" [--kind memory] [--type agent_finding]
@@ -17,12 +27,9 @@
     node nexus-mcp.mjs call <tool-name> '<json-arguments>'
 
   Options (or environment):
-    --as claude|codex   connector identity to use        (NEXUS_CONNECTOR, default: claude)
-    --app <path>        path to NEXUS.app or its binary  (NEXUS_APP, default: /Applications/NEXUS.app)
+    --as claude|codex|antigravity|gemini|mcp|chatgpt   connector identity (NEXUS_CONNECTOR, default: claude)
+    --app <path>        path to NEXUS.app or its binary  (NEXUS_APP)
     --raw               print the tool's raw text instead of pretty JSON
-
-  Writes: `remember` saves your own unverified memory (recallable by you at once); `propose_memory` queues a
-  change to the owner's records for review. Reads return the owner's verified+shared records plus your own memories.
 */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -31,6 +38,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+const VALID_CONNECTORS = ["claude", "codex", "antigravity", "gemini", "mcp", "chatgpt"];
 const args = process.argv.slice(2);
 const flag = (name) => {
   const at = args.indexOf(`--${name}`);
@@ -54,6 +62,7 @@ function findBinary(hint) {
     : [
         "/Applications/NEXUS.app/Contents/MacOS/nexus",
         path.join(os.homedir(), "Applications", "NEXUS.app", "Contents", "MacOS", "nexus"),
+        path.join(os.homedir(), "Side Project", "Nexus", "NEXUS.app", "Contents", "MacOS", "nexus"),
       ];
   return candidates.find((p) => {
     try {
@@ -69,8 +78,8 @@ const connector = flag("as") ?? process.env.NEXUS_CONNECTOR ?? "claude";
 const binary = findBinary(flag("app") ?? process.env.NEXUS_APP);
 const [command, ...rest] = args;
 if (!command || command === "help" || command === "--help") usage(command ? 0 : 1);
-if (!["claude", "codex"].includes(connector)) {
-  console.error(`Unknown connector "${connector}". NEXUS offers two connector identities: claude, codex.`);
+if (!VALID_CONNECTORS.includes(connector)) {
+  console.error(`Unknown connector "${connector}". Valid connectors: ${VALID_CONNECTORS.join(", ")}.`);
   process.exit(1);
 }
 if (!binary) {
@@ -129,7 +138,7 @@ function session(calls) {
     function finish() {
       child.stdin.end();
     }
-    send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "nexus-skills", version: "1.0.0" } } });
+    send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "nexus-skills", version: "2.0.0" } } });
   });
 }
 
@@ -158,6 +167,13 @@ switch (command) {
     if (!rest[0]) usage();
     request = toolCall("get_project_context", { project_id: rest[0] });
     break;
+  case "goals":
+    request = toolCall("get_user_goals", compact({ project_id: flag("project") }));
+    break;
+  case "instructions":
+    if (!rest[0]) usage();
+    request = toolCall("get_project_instructions", { project_id: rest[0] });
+    break;
   case "related": {
     if (!rest[0]) usage();
     const depth = flag("depth");
@@ -172,6 +188,51 @@ switch (command) {
   case "solutions":
     if (!rest[0]) usage();
     request = toolCall("find_solutions", compact({ query: rest[0], project_id: flag("project") }));
+    break;
+  case "conflicts":
+    request = toolCall("check_conflicts", compact({ title: flag("title"), body: flag("body"), project_id: flag("project") }));
+    break;
+  case "skills":
+    request = toolCall("discover_skills", compact({ query: flag("query"), category: flag("category"), project_id: flag("project") }));
+    break;
+  case "skill":
+    if (!rest[0]) usage();
+    request = toolCall("get_skill", { id: rest[0] });
+    break;
+  case "tasks":
+    request = toolCall("list_tasks", compact({ project_id: flag("project") }));
+    break;
+  case "handovers":
+    request = toolCall("get_handovers", compact({ project_id: flag("project"), status: flag("status") }));
+    break;
+  case "handover":
+    request = toolCall("create_handover", compact({
+      project_id: flag("project"),
+      to_agent: flag("to"),
+      title: flag("title"),
+      summary: flag("summary"),
+      accomplished: flag("accomplished"),
+      remaining_work: flag("remaining"),
+      next_steps: flag("next"),
+    }));
+    break;
+  case "outcome":
+    request = toolCall("record_outcome", compact({
+      project_id: flag("project"),
+      title: flag("title"),
+      status: flag("status") ?? "succeeded",
+      summary: flag("summary"),
+      test_results: flag("tests"),
+      remaining_work: flag("remaining"),
+    }));
+    break;
+  case "blocker":
+    request = toolCall("report_blocker", compact({
+      project_id: flag("project"),
+      title: flag("title"),
+      details: flag("details"),
+      kind: flag("kind") ?? "blocker",
+    }));
     break;
   case "remember":
     if (!rest[0]) usage();

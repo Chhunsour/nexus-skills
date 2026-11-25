@@ -34,7 +34,11 @@ function isFile(p) {
 function findBinary() {
   const candidates = appHint
     ? [appHint, path.join(appHint, "Contents", "MacOS", "nexus")]
-    : ["/Applications/NEXUS.app/Contents/MacOS/nexus", path.join(os.homedir(), "Applications", "NEXUS.app", "Contents", "MacOS", "nexus")];
+    : [
+        "/Applications/NEXUS.app/Contents/MacOS/nexus",
+        path.join(os.homedir(), "Applications", "NEXUS.app", "Contents", "MacOS", "nexus"),
+        path.join(os.homedir(), "Side Project", "Nexus", "NEXUS.app", "Contents", "MacOS", "nexus"),
+      ];
   return candidates.find(isFile);
 }
 
@@ -95,19 +99,21 @@ if (!binary) {
   fix("Install NEXUS.app in its final location (registration commands embed the path), or pass --app <path>.");
 } else {
   ok(`Found ${binary}`);
-  for (const connector of ["claude", "codex"]) {
+  for (const connector of ["claude", "codex", "antigravity", "gemini"]) {
     const result = await handshake(binary, connector);
     report.desktop[connector] = result;
     if (result.ok) ok(`Connector "${connector}" is enabled (server v${result.version ?? "?"})`);
     else {
       warn(`Connector "${connector}": ${result.message}`);
-      fix(`Open NEXUS → AI Agents → enable ${connector === "claude" ? "Claude Code" : "Codex"}.`);
+      fix(`Open NEXUS → AI Agents → enable ${connector}.`);
     }
   }
   const quoted = `'${binary.replace(/'/g, "'\\''")}'`;
   report.desktop.register = {
-    claude: `claude mcp add --scope local --transport stdio nexus -- ${quoted} --mcp claude`,
+    claude: `claude mcp add --scope user --transport stdio nexus -- ${quoted} --mcp claude`,
     codex: `codex mcp add nexus -- ${quoted} --mcp codex`,
+    antigravity: `~/.gemini/config/mcp_config.json → args: ["--mcp", "antigravity"]`,
+    gemini: `~/.gemini/settings.json → args: ["--mcp", "gemini"]`,
   };
 }
 
