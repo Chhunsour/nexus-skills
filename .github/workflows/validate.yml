@@ -20,3 +20,5 @@ jobs:
         run: for f in shared/scripts/*.mjs skills/*/scripts/*.mjs tools/*.mjs; do node --check "$f"; done
       - name: Plugin manifests are valid JSON
         run: for f in .claude-plugin/*.json; do node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))"; done
+      - name: Client and validator tests
+        run: node --test tools/test-scripts.mjs
