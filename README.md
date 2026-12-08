@@ -4,9 +4,10 @@ Agent skills that teach AI agents (Claude Code, Codex, Antigravity, Gemini CLI, 
 
 | Skill | What the agent learns |
 |---|---|
-| [`nexus-memory`](skills/nexus-memory/SKILL.md) | The core loop: pick a surface, **recall** context, decisions and solutions, follow trust rules, **record** outcomes and proposals |
-| [`nexus-setup`](skills/nexus-setup/SKILL.md) | Connect any agent to NEXUS (MCP registration, agent token), plus a read-only **doctor** that diagnoses and prints fixes |
-| [`nexus-capture`](skills/nexus-capture/SKILL.md) | Distill a repo, docs or a session into a small batch of high-quality memory proposals for your review queue |
+| [`nexus-memory`](skills/nexus-memory/SKILL.md) | The core loop: pick a surface, **recall** context, goals, instructions, decisions, solutions and open handovers, follow trust rules, **record** outcomes, blockers and proposals |
+| [`nexus-setup`](skills/nexus-setup/SKILL.md) | Connect any agent to NEXUS (MCP registration, lifecycle hooks, agent token), plus a read-only **doctor** that diagnoses and prints fixes |
+| [`nexus-capture`](skills/nexus-capture/SKILL.md) | Distill a repo, docs or a session into a small batch of conflict-checked memory proposals for your review queue |
+| [`nexus-handover`](skills/nexus-handover/SKILL.md) | Create, claim and resume structured multi-agent task handovers across Claude Code, Codex, Antigravity and Gemini CLI |
 
 ## Install
 
@@ -42,14 +43,14 @@ Ask your agent to *"run the nexus-setup doctor"*, or run it yourself:
 node skills/nexus-setup/scripts/nexus-doctor.mjs
 ```
 The short version for **NEXUS Desktop**:
-1. Open NEXUS → **AI Agents** → enable Claude Code and/or Codex (allow proposals if you want agents to suggest memories).
+1. Open NEXUS → **AI Agents** → enable your connectors (`Claude Code`, `Codex`, `Antigravity`, `Gemini CLI`, `Generic MCP`, or read-only `ChatGPT`) and enable **proposals** if you want agents to submit memories, outcomes, blockers and handovers.
 2. Mark records **verified** and **shared with agents**. Agents see nothing else.
-3. Register the MCP server:
+3. Click **Auto-Configure MCP** (and optionally **Install Lifecycle Hooks**) in NEXUS → **AI Agents**, or register manually:
    ```bash
    claude mcp add --scope user --transport stdio nexus -- '/Applications/NEXUS.app/Contents/MacOS/nexus' --mcp claude
    codex mcp add nexus -- '/Applications/NEXUS.app/Contents/MacOS/nexus' --mcp codex
    ```
-   Other MCP clients use `{"command": "/Applications/NEXUS.app/Contents/MacOS/nexus", "args": ["--mcp", "claude"]}`. No MCP at all? The bundled `nexus-mcp.mjs` client works from any shell.
+   For Antigravity (`~/.gemini/config/mcp_config.json`), Gemini CLI (`~/.gemini/settings.json`), or other MCP clients, use `{"command": "/Applications/NEXUS.app/Contents/MacOS/nexus", "args": ["--mcp", "<antigravity|gemini|mcp>"]}`. No MCP at all? The bundled `nexus-mcp.mjs` client works from any shell (`--as claude|codex|antigravity|gemini|mcp|chatgpt`).
 
 For the **NEXUS OS server** edition, put `NEXUS_API_URL` and the **agent** token in `~/.config/nexus/agent.env`. See [nexus-setup](skills/nexus-setup/SKILL.md).
 
@@ -61,13 +62,13 @@ Paste [`templates/AGENTS.snippet.md`](templates/AGENTS.snippet.md) into your pro
 
 ```mermaid
 flowchart LR
-  A[Agent] -->|"skill: nexus-memory"| S{Surface}
+  A[Agent] -->|"nexus-memory / nexus-handover"| S{Surface}
   S -->|"A: MCP tools"| D["NEXUS Desktop MCP connector"]
   S -->|"B: nexus-mcp.mjs"| D
   S -->|"C: nexus-api.mjs"| O["NEXUS OS API 127.0.0.1:4100"]
   D -->|"verified + shared only"| R[(Your library)]
-  A -->|"propose_memory"| Q[Review queue]
-  A -->|"outcome / remember"| U["Unverified memories"]
+  A -->|"propose / outcome / handover / blocker"| Q[Review queue]
+  A -->|"remember / API writes"| U["Unverified memories"]
   Q -->|"you verify"| R
   U -->|"you verify"| R
 ```
@@ -85,7 +86,7 @@ templates/                  AGENTS.md snippet
 .claude-plugin/             Claude Code marketplace manifest
 ```
 
-Development: edit `shared/scripts/*`, then run `bash tools/sync-scripts.sh && node tools/validate-skills.mjs`. CI checks both.
+Development: edit `shared/scripts/*`, then run `bash tools/sync-scripts.sh && node tools/validate-skills.mjs && node --test tools/test-scripts.mjs`. CI runs all checks on every push and pull request.
 
 ## License
 
