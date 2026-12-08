@@ -11,9 +11,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
+const CONNECTORS = ["claude", "codex", "antigravity", "gemini"];
 const args = process.argv.slice(2);
+if (args.includes("--help") || args.includes("-h")) {
+  const text = fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("*/")[0].split("/*")[1];
+  console.log(text);
+  process.exit(0);
+}
 const appAt = args.indexOf("--app");
+if (appAt >= 0 && !args[appAt + 1]) {
+  console.error("Missing value for --app.");
+  process.exit(1);
+}
 const appHint = appAt >= 0 ? args[appAt + 1] : process.env.NEXUS_APP;
 const asJson = args.includes("--json");
 
@@ -64,7 +75,14 @@ function handshake(binary, connector) {
         resolve({ ok: false, message: (err || out).trim() || "no reply" });
       }
     });
-    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })}\n`);
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "nexus-doctor", version: "2.0.0" } },
+      })}\n`,
+    );
   });
 }
 
@@ -80,6 +98,16 @@ function loadEnv(file, into) {
 function cli(name, argv) {
   const r = spawnSync(name, argv, { encoding: "utf8", timeout: 8000 });
   return r.status === 0 ? r.stdout : null;
+}
+
+function checkJsonMcpConfig(filePath) {
+  if (!isFile(filePath)) return "absent";
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return parsed?.mcpServers && Object.prototype.hasOwnProperty.call(parsed.mcpServers, "nexus") ? "registered" : "unregistered";
+  } catch {
+    return "unreadable";
+  }
 }
 
 lines.push("NEXUS doctor");
@@ -99,7 +127,7 @@ if (!binary) {
   fix("Install NEXUS.app in its final location (registration commands embed the path), or pass --app <path>.");
 } else {
   ok(`Found ${binary}`);
-  for (const connector of ["claude", "codex", "antigravity", "gemini"]) {
+  for (const connector of CONNECTORS) {
     const result = await handshake(binary, connector);
     report.desktop[connector] = result;
     if (result.ok) ok(`Connector "${connector}" is enabled (server v${result.version ?? "?"})`);
@@ -127,6 +155,7 @@ else {
   if (report.desktop.register) fix(report.desktop.register.claude);
 }
 report.clients.claude = claudeList === null ? "absent" : /\bnexus\b/.test(claudeList) ? "registered" : "unregistered";
+
 const codexList = cli("codex", ["mcp", "list"]);
 if (codexList === null) lines.push("  - Codex CLI not found or not runnable here");
 else if (/\bnexus\b/.test(codexList)) ok("Codex has a `nexus` MCP server registered");
@@ -135,7 +164,32 @@ else {
   if (report.desktop.register) fix(report.desktop.register.codex);
 }
 report.clients.codex = codexList === null ? "absent" : /\bnexus\b/.test(codexList) ? "registered" : "unregistered";
-if (binary) lines.push("  - Any other MCP client (Antigravity, Gemini CLI, Cursor…): see the JSON config in nexus-setup/SKILL.md");
+
+const antigravityState = checkJsonMcpConfig(path.join(os.homedir(), ".gemini", "config", "mcp_config.json"));
+report.clients.antigravity = antigravityState;
+if (antigravityState === "registered") ok("Antigravity has a `nexus` MCP server registered");
+else if (antigravityState === "unregistered") {
+  warn("Antigravity has no `nexus` MCP server in ~/.gemini/config/mcp_config.json");
+  if (report.desktop.register) fix(report.desktop.register.antigravity);
+} else if (antigravityState === "unreadable") {
+  warn("Antigravity config (~/.gemini/config/mcp_config.json) is not valid JSON");
+} else {
+  lines.push("  - Antigravity MCP config not found (~/.gemini/config/mcp_config.json)");
+}
+
+const geminiState = checkJsonMcpConfig(path.join(os.homedir(), ".gemini", "settings.json"));
+report.clients.gemini = geminiState;
+if (geminiState === "registered") ok("Gemini CLI has a `nexus` MCP server registered");
+else if (geminiState === "unregistered") {
+  warn("Gemini CLI has no `nexus` MCP server in ~/.gemini/settings.json");
+  if (report.desktop.register) fix(report.desktop.register.gemini);
+} else if (geminiState === "unreadable") {
+  warn("Gemini CLI config (~/.gemini/settings.json) is not valid JSON");
+} else {
+  lines.push("  - Gemini CLI settings not found (~/.gemini/settings.json)");
+}
+
+if (binary) lines.push("  - Any other MCP client (Cursor, Windsurf, Zed…): see the JSON config in nexus-setup/SKILL.md");
 
 /* Server edition */
 lines.push("", "NEXUS OS memory API (server edition, optional)");
@@ -176,7 +230,7 @@ if (report.api.reachable) {
 }
 
 /* Verdict */
-const desktopReady = report.desktop.claude?.ok || report.desktop.codex?.ok;
+const desktopReady = CONNECTORS.some((connector) => report.desktop[connector]?.ok);
 const apiReady = report.api.auth === 200;
 report.ready = { desktop: Boolean(desktopReady), api: apiReady };
 lines.push("", desktopReady || apiReady ? `Ready: ${[desktopReady && "desktop MCP", apiReady && "memory API"].filter(Boolean).join(" + ")}` : "Not ready: follow the → fixes above.");
