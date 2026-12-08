@@ -15,14 +15,22 @@
     node nexus-mcp.mjs skills [--query "<q>"] [--category "<c>"] [--project <id>]
     node nexus-mcp.mjs skill <skill-id>
     node nexus-mcp.mjs tasks [--project <id>]
-    node nexus-mcp.mjs handovers [--project <id>] [--status open|claimed|completed]
-    node nexus-mcp.mjs handover --title "<t>" --summary "<s>" [--project <id>] [--to <agent>] [--next "<steps>"]
-    node nexus-mcp.mjs outcome --title "<t>" --status succeeded|partial|failed --summary "<s>" [--project <id>]
+    node nexus-mcp.mjs task-update <task-id> --status open|in_progress|blocked|review|done
+                                   [--checkpoint "<text>"] [--version <n>]
+    node nexus-mcp.mjs handovers [--project <id>] [--status open|claimed|completed|archived]
+    node nexus-mcp.mjs handover --title "<t>" --summary "<s>" [--project <id>] [--to <agent>]
+                                [--task <task-id>] [--accomplished "<text>"] [--files "a,b"]
+                                [--commits "sha1,sha2"] [--tests "<results>"] [--remaining "<text>"]
+                                [--blockers "<text>"] [--next "<steps>"]
+    node nexus-mcp.mjs outcome --title "<t>" --status succeeded|partial|failed --summary "<s>"
+                               [--project <id>] [--files "a,b"] [--commits "sha1,sha2"]
+                               [--tests "<results>"] [--remaining "<text>"]
     node nexus-mcp.mjs blocker --title "<t>" --details "<d>" [--project <id>] [--kind blocker|failed_approach]
     node nexus-mcp.mjs remember "<content>" [--title "<title>"] [--type agent_finding] [--project <id>]
                                 [--tags "a,b"] [--updates <your-earlier-memory-id>]
     node nexus-mcp.mjs propose --title "<title>" --body "<body>" [--kind memory] [--type agent_finding]
                                [--project <id>] [--action create|update|link] [--target <record-id>]
+                               [--related <record-id>] [--relationship "<rel>"]
                                [--rationale "<why>"] [--tags "a,b"]
     node nexus-mcp.mjs call <tool-name> '<json-arguments>'
 
@@ -39,21 +47,61 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const VALID_CONNECTORS = ["claude", "codex", "antigravity", "gemini", "mcp", "chatgpt"];
-const args = process.argv.slice(2);
-const flag = (name) => {
-  const at = args.indexOf(`--${name}`);
-  return at < 0 ? undefined : args.splice(at, 2)[1];
-};
-const has = (name) => {
-  const at = args.indexOf(`--${name}`);
-  if (at >= 0) args.splice(at, 1);
-  return at >= 0;
-};
+const VALID_SEARCH_MODES = ["hybrid", "fts", "semantic"];
+const VALID_TASK_STATUSES = ["open", "in_progress", "blocked", "review", "done"];
+const VALID_HANDOVER_STATUSES = ["open", "claimed", "completed", "archived"];
+const VALID_OUTCOME_STATUSES = ["succeeded", "partial", "failed"];
+const VALID_BLOCKER_KINDS = ["blocker", "failed_approach"];
+const VALID_PROPOSE_ACTIONS = ["create", "update", "link"];
+const BOOLEAN_FLAGS = new Set(["raw", "help"]);
 
 function usage(code = 1) {
   const text = fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("*/")[0].split("/*")[1];
   (code ? console.error : console.log)(text);
   process.exit(code);
+}
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+function parseArgv(argv) {
+  const flags = new Map();
+  const positional = [];
+  let afterDoubleDash = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (afterDoubleDash) {
+      positional.push(token);
+      continue;
+    }
+    if (token === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (token === "-h") {
+      flags.set("help", true);
+      continue;
+    }
+    if (token.startsWith("--") && token.length > 2) {
+      const eq = token.indexOf("=");
+      if (eq >= 0) {
+        flags.set(token.slice(2, eq), token.slice(eq + 1));
+        continue;
+      }
+      const name = token.slice(2);
+      if (BOOLEAN_FLAGS.has(name)) {
+        flags.set(name, true);
+        continue;
+      }
+      if (i + 1 >= argv.length) fail(`Missing value for --${name}.`);
+      flags.set(name, argv[++i]);
+      continue;
+    }
+    positional.push(token);
+  }
+  return { flags, positional };
 }
 
 function findBinary(hint) {
@@ -73,23 +121,49 @@ function findBinary(hint) {
   });
 }
 
-const raw = has("raw");
-const connector = flag("as") ?? process.env.NEXUS_CONNECTOR ?? "claude";
-const binary = findBinary(flag("app") ?? process.env.NEXUS_APP);
-const [command, ...rest] = args;
-if (!command || command === "help" || command === "--help") usage(command ? 0 : 1);
-if (!VALID_CONNECTORS.includes(connector)) {
-  console.error(`Unknown connector "${connector}". Valid connectors: ${VALID_CONNECTORS.join(", ")}.`);
-  process.exit(1);
-}
-if (!binary) {
-  console.error("NEXUS Desktop was not found. Install NEXUS.app in /Applications or pass --app <path> (or set NEXUS_APP).");
-  process.exit(2);
+function csvList(value) {
+  if (!value) return undefined;
+  const items = value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return items.length ? items : undefined;
 }
 
-function session(calls) {
+function parseInteger(value, flagName, { min, max } = {}) {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value)) fail(`--${flagName} must be an integer.`);
+  const num = Number(value);
+  if (min !== undefined && num < min) fail(`--${flagName} must be at least ${min}.`);
+  if (max !== undefined && num > max) fail(`--${flagName} must be at most ${max}.`);
+  return num;
+}
+
+function validateEnum(value, allowed, label) {
+  if (value !== undefined && !allowed.includes(value)) {
+    fail(`Invalid ${label} "${value}". Allowed: ${allowed.join(", ")}.`);
+  }
+  return value;
+}
+
+const { flags, positional } = parseArgv(process.argv.slice(2));
+const flag = (name) => {
+  const value = flags.get(name);
+  return typeof value === "string" ? value : undefined;
+};
+const raw = flags.get("raw") === true;
+const [command, ...rest] = positional;
+if (flags.get("help") === true || command === "help") usage(0);
+if (!command) usage(1);
+
+const connector = flag("as") ?? process.env.NEXUS_CONNECTOR ?? "claude";
+if (!VALID_CONNECTORS.includes(connector)) {
+  fail(`Unknown connector "${connector}". Valid connectors: ${VALID_CONNECTORS.join(", ")}.`);
+}
+
+function session(binaryPath, calls) {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, ["--mcp", connector], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(binaryPath, ["--mcp", connector], { stdio: ["pipe", "pipe", "pipe"] });
     const replies = new Map();
     let buffer = "";
     let stderr = "";
@@ -157,7 +231,14 @@ switch (command) {
     break;
   case "search":
     if (!rest[0]) usage();
-    request = toolCall("search_memory", compact({ query: rest[0], project_id: flag("project"), mode: flag("mode") }));
+    request = toolCall(
+      "search_memory",
+      compact({
+        query: rest[0],
+        project_id: flag("project"),
+        mode: validateEnum(flag("mode"), VALID_SEARCH_MODES, "--mode"),
+      }),
+    );
     break;
   case "read":
     if (!rest[0]) usage();
@@ -174,24 +255,30 @@ switch (command) {
     if (!rest[0]) usage();
     request = toolCall("get_project_instructions", { project_id: rest[0] });
     break;
-  case "related": {
+  case "related":
     if (!rest[0]) usage();
-    const depth = flag("depth");
-    request = toolCall("explore_relationships", compact({ id: rest[0], depth: depth ? Number(depth) : undefined }));
+    request = toolCall(
+      "explore_relationships",
+      compact({ id: rest[0], depth: parseInteger(flag("depth"), "depth", { min: 1, max: 2 }) }),
+    );
     break;
-  }
-  case "decisions": {
-    const limit = flag("limit");
-    request = toolCall("list_recent_decisions", compact({ project_id: flag("project"), limit: limit ? Number(limit) : undefined }));
+  case "decisions":
+    request = toolCall(
+      "list_recent_decisions",
+      compact({ project_id: flag("project"), limit: parseInteger(flag("limit"), "limit", { min: 1, max: 30 }) }),
+    );
     break;
-  }
   case "solutions":
     if (!rest[0]) usage();
     request = toolCall("find_solutions", compact({ query: rest[0], project_id: flag("project") }));
     break;
-  case "conflicts":
-    request = toolCall("check_conflicts", compact({ title: flag("title"), body: flag("body"), project_id: flag("project") }));
+  case "conflicts": {
+    const title = flag("title");
+    const body = flag("body");
+    if (!title || !body) fail("conflicts needs --title and --body.");
+    request = toolCall("check_conflicts", compact({ title, body, project_id: flag("project") }));
     break;
+  }
   case "skills":
     request = toolCall("discover_skills", compact({ query: flag("query"), category: flag("category"), project_id: flag("project") }));
     break;
@@ -202,38 +289,81 @@ switch (command) {
   case "tasks":
     request = toolCall("list_tasks", compact({ project_id: flag("project") }));
     break;
+  case "task-update": {
+    if (!rest[0]) fail("task-update needs <task-id> and --status.");
+    const status = validateEnum(flag("status"), VALID_TASK_STATUSES, "--status");
+    if (!status) fail("task-update needs --status (open|in_progress|blocked|review|done).");
+    request = toolCall(
+      "update_task",
+      compact({
+        task_id: rest[0],
+        status,
+        checkpoint: flag("checkpoint"),
+        expected_version: parseInteger(flag("version"), "version", { min: 0 }),
+      }),
+    );
+    break;
+  }
   case "handovers":
-    request = toolCall("get_handovers", compact({ project_id: flag("project"), status: flag("status") }));
+    request = toolCall(
+      "get_handovers",
+      compact({
+        project_id: flag("project"),
+        status: validateEnum(flag("status"), VALID_HANDOVER_STATUSES, "--status"),
+      }),
+    );
     break;
-  case "handover":
-    request = toolCall("create_handover", compact({
-      project_id: flag("project"),
-      to_agent: flag("to"),
-      title: flag("title"),
-      summary: flag("summary"),
-      accomplished: flag("accomplished"),
-      remaining_work: flag("remaining"),
-      next_steps: flag("next"),
-    }));
+  case "handover": {
+    const title = flag("title");
+    const summary = flag("summary");
+    if (!title || !summary) fail("handover needs --title and --summary.");
+    request = toolCall(
+      "create_handover",
+      compact({
+        project_id: flag("project"),
+        to_agent: flag("to"),
+        task_record_id: flag("task"),
+        title,
+        summary,
+        accomplished: flag("accomplished"),
+        modified_files: csvList(flag("files")),
+        commits: csvList(flag("commits")),
+        test_results: flag("tests"),
+        remaining_work: flag("remaining"),
+        blockers: flag("blockers"),
+        next_steps: flag("next"),
+      }),
+    );
     break;
-  case "outcome":
-    request = toolCall("record_outcome", compact({
-      project_id: flag("project"),
-      title: flag("title"),
-      status: flag("status") ?? "succeeded",
-      summary: flag("summary"),
-      test_results: flag("tests"),
-      remaining_work: flag("remaining"),
-    }));
+  }
+  case "outcome": {
+    const title = flag("title");
+    const summary = flag("summary");
+    const status = validateEnum(flag("status") ?? "succeeded", VALID_OUTCOME_STATUSES, "--status");
+    if (!title || !summary) fail("outcome needs --title and --summary.");
+    request = toolCall(
+      "record_outcome",
+      compact({
+        project_id: flag("project"),
+        title,
+        status,
+        summary,
+        modified_files: csvList(flag("files")),
+        commits: csvList(flag("commits")),
+        test_results: flag("tests"),
+        remaining_work: flag("remaining"),
+      }),
+    );
     break;
-  case "blocker":
-    request = toolCall("report_blocker", compact({
-      project_id: flag("project"),
-      title: flag("title"),
-      details: flag("details"),
-      kind: flag("kind") ?? "blocker",
-    }));
+  }
+  case "blocker": {
+    const title = flag("title");
+    const details = flag("details");
+    const kind = validateEnum(flag("kind") ?? "blocker", VALID_BLOCKER_KINDS, "--kind");
+    if (!title || !details) fail("blocker needs --title and --details.");
+    request = toolCall("report_blocker", compact({ project_id: flag("project"), title, details, kind }));
     break;
+  }
   case "remember":
     if (!rest[0]) usage();
     request = toolCall(
@@ -242,21 +372,21 @@ switch (command) {
     );
     break;
   case "propose": {
+    const action = validateEnum(flag("action") ?? "create", VALID_PROPOSE_ACTIONS, "--action");
     const proposal = compact({
-      action: flag("action") ?? "create",
+      action,
       title: flag("title"),
       body: flag("body"),
       kind: flag("kind"),
       memory_type: flag("type"),
       project_id: flag("project"),
       target_record_id: flag("target"),
+      related_record_id: flag("related"),
+      relationship: flag("relationship"),
       rationale: flag("rationale"),
       tags: flag("tags"),
     });
-    if (!proposal.title || !proposal.body) {
-      console.error("propose needs --title and --body.");
-      process.exit(1);
-    }
+    if (!proposal.title || !proposal.body) fail("propose needs --title and --body.");
     request = toolCall("propose_memory", proposal);
     break;
   }
@@ -266,8 +396,10 @@ switch (command) {
     try {
       parsed = rest[1] ? JSON.parse(rest[1]) : {};
     } catch {
-      console.error("The arguments must be a JSON object, e.g. '{\"query\":\"auth\"}'.");
-      process.exit(1);
+      fail("The arguments must be a JSON object, e.g. '{\"query\":\"auth\"}'.");
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      fail("The arguments must be a JSON object, e.g. '{\"query\":\"auth\"}'.");
     }
     request = toolCall(rest[0], parsed);
     break;
@@ -276,8 +408,14 @@ switch (command) {
     usage();
 }
 
+const binary = findBinary(flag("app") ?? process.env.NEXUS_APP);
+if (!binary) {
+  console.error("NEXUS Desktop was not found. Install NEXUS.app in /Applications or pass --app <path> (or set NEXUS_APP).");
+  process.exit(2);
+}
+
 try {
-  const [reply] = await session([request]);
+  const [reply] = await session(binary, [request]);
   if (!reply) throw new Error("NEXUS returned no reply.");
   if (reply.error) throw new Error(reply.error.message);
   if (command === "tools") {
