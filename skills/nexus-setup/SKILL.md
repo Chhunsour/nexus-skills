@@ -73,7 +73,7 @@ codex mcp add nexus -- '/Applications/NEXUS.app/Contents/MacOS/nexus' --mcp code
 - Antigravity: `SessionStart` / `AfterAgent` in `~/.gemini/config/hooks.json` → `nexus --hook antigravity session-start|stop`
 - Gemini CLI: `SessionStart` / `AfterAgent` in `~/.gemini/settings.json` → `nexus --hook gemini session-start|stop`
 
-**No MCP support at all?** No registration is needed. `scripts/nexus-mcp.mjs` (bundled here and in `nexus-memory`) speaks to the same connector over stdio from any shell (`--agent claude|codex|antigravity|gemini|mcp`).
+**No MCP support at all?** No registration is needed. `scripts/nexus-mcp.mjs` (bundled here and in `nexus-memory`) speaks to the same connector over stdio from any shell (`--as claude|codex|antigravity|gemini|mcp|chatgpt`).
 
 ### Server API (optional)
 1. Start it from the `nexus-os` repo: `pnpm run db:up && pnpm run db:migrate && pnpm run dev:api`.
@@ -89,7 +89,7 @@ codex mcp add nexus -- '/Applications/NEXUS.app/Contents/MacOS/nexus' --mcp code
 
 ## Step 3: Verify end to end
 ```bash
-node scripts/nexus-mcp.mjs tools          # desktop: lists 7 tools
+node scripts/nexus-mcp.mjs tools          # desktop: lists 13 read-only tools (+ 6 write tools if proposals are enabled)
 node scripts/nexus-mcp.mjs search "test"  # desktop: [] until records are verified + shared
 node scripts/nexus-api.mjs projects       # server: lists projects
 ```
@@ -102,6 +102,8 @@ node scripts/nexus-api.mjs projects       # server: lists projects
 | `Open NEXUS and enable the connector first.` | Library not created yet | Launch NEXUS once, then enable the connector |
 | Tools work but every result is `[]` | Nothing is verified **and** shared | Verify + share records in NEXUS; check project scope |
 | `Memory write proposals are disabled for this agent.` | Proposals off | Enable proposals for that connector |
+| Task lease / `expected_version` conflict on `update_task` | Another agent updated the task | Re-read `list_tasks` and retry with the latest `version` |
+| Write rejected for containing secrets or credentials | Secret scanner blocked the payload | Remove API keys, tokens, `.env` values or private paths and resubmit |
 | `Project unavailable.` | Project outside connector scope | Add it to the connector's scope, or leave it |
 | MCP server fails to start after moving the app | Registered path is stale | Remove and re-add with the new path (`claude mcp remove nexus`) |
 | Connector shows disconnected in NEXUS | No live session or heartbeat | Restart the agent client. Revoking in NEXUS also ends sessions |
