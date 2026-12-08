@@ -53,3 +53,62 @@ node scripts/nexus-api.mjs remember nexus-os decision "Job queue stays on pg-bos
 ## 4. Nothing found
 
 `search_memory` returns `[]`. Say "NEXUS has nothing shared about the payment flow, so I'll work from the code", not "this was never decided". Don't keep searching with dozens of variants. Two or three phrasings is enough.
+
+## 5. Checking for conflicts before an architectural change (Desktop MCP)
+
+User: "Let's move background jobs to an external Redis queue."
+
+```
+get_project_instructions {project_id: "p-41"}
+check_conflicts {
+  project_id: "p-41",
+  title: "Move background jobs to Redis",
+  body: "Add Redis + BullMQ workers for async video transcoding."
+}
+  → [{ conflictWith: "r-204", title: "Job queue stays on pg-boss; no Redis", trust: "verified" }]
+```
+Agent to user: "NEXUS has a verified decision (`r-204`) to keep background jobs on pg-boss without Redis. Do you want to supersede that decision, or keep the new job on pg-boss?"
+
+If an approach fails during investigation, prevent future agents from repeating it:
+```
+report_blocker {
+  project_id: "p-41",
+  kind: "failed_approach",
+  title: "SQLite WAL checkpoints stall under network-mounted volumes",
+  details: "Tested SMB mount on macOS; fsync latency exceeded 4s. Keep library.sqlite3 on local disk."
+}
+```
+
+## 6. Multi-agent handover across Claude Code and Codex (Desktop MCP)
+
+Agent A finishing a partial task:
+```
+record_outcome {
+  project_id: "p-41",
+  title: "Implement token refresh retry guard",
+  status: "partial",
+  summary: "Refresh mutex and unit tests pass; integration test for 401 replay still pending.",
+  modified_files: ["src/auth/refresh.ts", "src/auth/refresh.test.ts"],
+  commits: ["c4e91f2"],
+  test_results: "vitest src/auth/refresh.test.ts (9 passed)",
+  remaining_work: "Add 401 replay integration test"
+}
+create_handover {
+  project_id: "p-41",
+  to_agent: "codex",
+  title: "Finish 401 replay integration test",
+  summary: "Mutex prevents concurrent refreshes; integration suite needs mock 401 sequence.",
+  modified_files: ["src/auth/refresh.ts", "src/auth/refresh.test.ts"],
+  commits: ["c4e91f2"],
+  test_results: "vitest src/auth/refresh.test.ts (9 passed)",
+  next_steps: "1. Add two-request 401 replay test in tests/auth.integration.test.ts 2. Run full test suite"
+}
+```
+
+Agent B resuming in a new session:
+```
+get_handovers {project_id: "p-41", status: "open"}
+list_tasks {project_id: "p-41"}
+update_task {task_id: "t-12", status: "in_progress", checkpoint: "Picked up 401 replay test", expected_version: 3}
+```
+Verify `git status`, `git log -1 c4e91f2`, and the modified files locally before writing code.

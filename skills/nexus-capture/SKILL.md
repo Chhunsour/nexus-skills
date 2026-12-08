@@ -17,7 +17,7 @@ Prerequisite: a working NEXUS surface (see **nexus-memory** §1, or run the **ne
 - Agree on the source with the user: whole repo, a docs folder, specific files, or "this session".
 
 ### 2. Inventory what's already known
-Pull existing knowledge first so you don't duplicate it: `get_project_context` + `list_recent_decisions` (Desktop), or `nexus-api.mjs context "<project>"` (API). Note the titles. Anything already covered is either skipped or becomes an `update` proposal.
+Pull existing knowledge first so you don't duplicate it: `get_project_context` + `list_recent_decisions` + `get_project_instructions` (Desktop), or `nexus-api.mjs context "<project>"` (API). Note the titles. Anything already covered is either skipped or becomes an `update` proposal. For new decisions or architecture claims, run `check_conflicts` on Desktop before proposing.
 
 ### 3. Survey the source (read, don't guess)
 For a repo, in this order, stopping when you have enough:
@@ -33,12 +33,12 @@ Aim for these categories (skip any with no real evidence):
 
 | Category | Desktop kind / memory_type | API type (+tags) |
 |---|---|---|
-| Project identity and goals | `project` / `general` | `project` |
+| Project identity and goals | `project` / `goal` or `general` | `project` |
 | Architecture and stack | `technology` or `memory` / `architecture` | `architecture` |
 | Key decisions (with why) | `decision` / `decision` | `decision` |
-| Constraints and security policy | `decision` / `decision` | `decision` + `constraint`/`security` |
-| Conventions and how-to (build, test, release) | `document` / `documentation` | `document` |
-| Known issues and blockers | `problem` / `blocker` | `issue` |
+| Constraints and security policy | `decision` / `decision` or `convention` | `decision` + `constraint`/`security` |
+| Conventions and how-to (build, test, release) | `document` / `convention` or `documentation` | `document` |
+| Known issues, blockers and failed approaches | `problem` / `blocker` or `failed_approach` (or `report_blocker`) | `issue` |
 | Solved bugs and lessons | `solution` / `bug_resolution` or `lesson` | `fact` or `research` + `lesson` |
 | Milestones | `milestone` / `achievement` | `milestone` |
 
